@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Env / secrets
+.env
+.env.local
+*.pem
+
+# Node / Next
+node_modules/
+.next/
+out/
+npm-debug.log*
+
+# Data / storage
+data/
+backend/data/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/

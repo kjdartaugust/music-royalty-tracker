@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: royalty
+          POSTGRES_PASSWORD: royalty
+          POSTGRES_DB: royalty
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U royalty"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg2://royalty:royalty@localhost:5432/royalty
+      ASYNC_DATABASE_URL: postgresql+asyncpg://royalty:royalty@localhost:5432/royalty
+      SECRET_KEY: ci-test-secret
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install system deps (chromaprint + ffmpeg)
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg libchromaprint-tools
+      - run: pip install -r requirements.txt
+      - name: Ruff lint
+        run: pip install ruff && ruff check app
+      - name: Migrate
+        run: alembic upgrade head
+      - name: Tests
+        run: pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: npm install
+      - name: Type-check & build
+        run: npm run build
