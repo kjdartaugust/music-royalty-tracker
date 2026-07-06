@@ -161,16 +161,58 @@ play is idempotent.
 
 ## Deployment
 
-The backend and workers share one image and deploy anywhere that runs
-containers. Supabase provides Postgres + Auth-adjacent storage; Upstash/Redis
-Cloud provides the queue.
+### Live deployment
 
-### Render (blueprint)
+| Layer | URL / host | Notes |
+|-------|-----------|-------|
+| **Frontend** (Next.js) | https://music-royalty-tracker.vercel.app | Vercel, free (Hobby) |
+| **Backend API** (FastAPI) | https://royalty-api-jj1s.onrender.com | Render free web service — `/docs`, `/health` |
+| **Database** (Postgres) | `ep-sparkling-dust-adlvs10d-pooler.c-2.us-east-1.aws.neon.tech` | Neon free tier (pooled endpoint) |
 
-`render.yaml` at the repo root defines the `api`, `worker`, and `beat` services
-plus a managed Postgres and Redis. Push to GitHub, then **New → Blueprint** and
-point Render at the repo. Set `SECRET_KEY` and any streaming API keys in the
-dashboard.
+Demo logins (seeded on first boot): `admin@royalty.local` / `admin-pass-123`,
+`reviewer@royalty.local` / `reviewer-pass-123`, `ama@royalty.local` /
+`artist-pass-123`.
+
+> **Free-tier notes.** The Render free web service **spins down when idle** — the
+> first request after a lull takes ~30–60 s to cold-start. Celery worker/beat and
+> Redis are **not** on the free tier, so the scheduled radio-recorder /
+> stream-poller automation is disabled in this deployment; the full request
+> pipeline (ingest → match → accrue → review → report) still runs synchronously
+> through the API. See the commented block in `render.yaml` to enable workers on a
+> paid plan.
+
+### How to redeploy
+
+Both services are wired to this GitHub repo, so **a push to `main` auto-redeploys
+both**:
+
+- **Frontend (Vercel):** `git push` → Vercel rebuilds `frontend/` automatically.
+  Manual: Vercel dashboard → **Deployments → ⋯ → Redeploy**. Project settings that
+  must stay set: **Root Directory = `frontend`**, and env var
+  **`NEXT_PUBLIC_API_URL`** = the backend URL (inlined at build time — change it,
+  then redeploy).
+- **Backend (Render):** `git push` → Render rebuilds the Docker image, runs
+  `alembic upgrade head`, and (re)seeds if `SEED_ON_START=true`. Manual: Render
+  dashboard → the service → **Manual Deploy**. Dashboard-managed env vars:
+  `DATABASE_URL`, `ASYNC_DATABASE_URL` (both = your Neon string), `SECRET_KEY`
+  (auto-generated), `CORS_ORIGINS` (the Vercel origin), `SEED_ON_START`.
+- **Database (Neon):** managed — nothing to redeploy. Schema changes ship via the
+  backend's Alembic migrations on its next deploy.
+
+Anyone can reproduce this from scratch with `render.yaml` + `.env.example`: create
+a Neon project, deploy the backend blueprint on Render with the Neon connection
+string, then import `frontend/` on Vercel with `NEXT_PUBLIC_API_URL` pointed at the
+Render URL. Full walkthrough below.
+
+### Render (blueprint) — backend
+
+`render.yaml` at the repo root defines a single **free** `royalty-api` web service
+and expects an **external Neon Postgres** (free Render Postgres is time-limited).
+Push to GitHub, then **New → Blueprint** and point Render at the repo. It prompts
+for the `sync:false` env vars: paste your Neon string into both `DATABASE_URL` and
+`ASYNC_DATABASE_URL` (the app coerces the driver and strips asyncpg-incompatible
+SSL params automatically), and set `CORS_ORIGINS` to your Vercel origin.
+`SECRET_KEY` is generated; `SEED_ON_START=true` is preset.
 
 ### Fly.io
 
@@ -186,8 +228,10 @@ Run the worker as a separate Fly process/app with command
 
 ### Frontend (Vercel)
 
-Deploy `frontend/` to Vercel. Set `NEXT_PUBLIC_API_BASE_URL` to the deployed API
-URL. (Next.js 15 App Router — zero-config on Vercel.)
+Import the repo at **vercel.com/new** and set **Root Directory = `frontend`** (the
+backend folder is ignored — it lives on Render). Add env var **`NEXT_PUBLIC_API_URL`**
+= the deployed API URL (legacy alias `NEXT_PUBLIC_API_BASE_URL` is also honored).
+Next.js 15 App Router — otherwise zero-config on Vercel.
 
 ### Supabase
 
