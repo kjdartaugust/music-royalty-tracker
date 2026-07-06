@@ -35,9 +35,21 @@ def _sync_engine():
 
 
 def _prep_async_url(url: str) -> tuple[str, dict]:
-    """asyncpg rejects libpq-style ``sslmode``/``channel_binding`` query params
-    (as handed out by Neon/Supabase). Strip them and pass ``ssl=True`` via
-    connect_args when TLS is implied. Returns (clean_url, connect_args)."""
+    """Make a libpq-style URL safe for SQLAlchemy's asyncpg dialect.
+
+    asyncpg rejects libpq ``sslmode``/``channel_binding`` query params (as handed
+    out by Neon/Supabase). Strip them and pass ``ssl=True`` via connect_args when
+    TLS is implied.
+
+    Neon/Supabase *pooled* endpoints (``-pooler`` host, PgBouncer in transaction
+    mode) break asyncpg's named prepared statements — the API would raise
+    ``prepared statement "__asyncpg_..." already exists``. Disable both the
+    asyncpg statement cache (``statement_cache_size=0`` connect arg) and the
+    SQLAlchemy dialect's prepared-statement cache (``prepared_statement_cache_size=0``
+    URL param) so pooled connection strings work unchanged.
+
+    Returns (clean_url, connect_args).
+    """
     parts = urlsplit(url)
     query = dict(parse_qsl(parts.query))
     sslmode = query.pop("sslmode", None)
@@ -49,6 +61,10 @@ def _prep_async_url(url: str) -> tuple[str, dict]:
     )
     if tls_implied:
         connect_args["ssl"] = True
+    pooled = "-pooler" in host or query.pop("pgbouncer", None) in ("true", "1")
+    if pooled:
+        connect_args["statement_cache_size"] = 0
+        query["prepared_statement_cache_size"] = "0"
     clean = urlunsplit(
         (parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment)
     )
