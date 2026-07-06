@@ -25,7 +25,11 @@ class UserRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
-    email: EmailStr
+    # ``str`` (not ``EmailStr``): this is a read model serializing addresses
+    # already stored/validated on input. Re-validating on output would reject
+    # legitimate internal accounts on reserved special-use TLDs (e.g. the
+    # seeded ``@royalty.local`` service users), 500-ing GET /auth/me.
+    email: str
     full_name: str | None
     role: UserRole
     is_active: bool
