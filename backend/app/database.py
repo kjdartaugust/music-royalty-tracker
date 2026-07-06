@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Generator
 from functools import lru_cache
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from sqlalchemy import create_engine
 from sqlalchemy.ext.asyncio import (
@@ -33,9 +34,33 @@ def _sync_engine():
     return create_engine(settings.database_url, pool_pre_ping=True, future=True)
 
 
+def _prep_async_url(url: str) -> tuple[str, dict]:
+    """asyncpg rejects libpq-style ``sslmode``/``channel_binding`` query params
+    (as handed out by Neon/Supabase). Strip them and pass ``ssl=True`` via
+    connect_args when TLS is implied. Returns (clean_url, connect_args)."""
+    parts = urlsplit(url)
+    query = dict(parse_qsl(parts.query))
+    sslmode = query.pop("sslmode", None)
+    query.pop("channel_binding", None)
+    connect_args: dict = {}
+    host = parts.hostname or ""
+    tls_implied = sslmode not in (None, "disable", "allow") or host.endswith(
+        (".neon.tech", ".supabase.co", ".supabase.com")
+    )
+    if tls_implied:
+        connect_args["ssl"] = True
+    clean = urlunsplit(
+        (parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment)
+    )
+    return clean, connect_args
+
+
 @lru_cache
 def _async_engine():
-    return create_async_engine(settings.async_database_url, pool_pre_ping=True, future=True)
+    url, connect_args = _prep_async_url(settings.async_database_url)
+    return create_async_engine(
+        url, pool_pre_ping=True, future=True, connect_args=connect_args
+    )
 
 
 @lru_cache

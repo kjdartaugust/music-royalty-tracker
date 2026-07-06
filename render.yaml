@@ -1,101 +1,90 @@
-# Render blueprint — API + Celery worker + beat, with managed Postgres & Redis.
-# Deploy: push to GitHub, then Render → New → Blueprint.
-databases:
-  - name: royalty-db
-    databaseName: royalty
-    user: royalty
-    plan: free
+# Render blueprint — FREE TIER.
+#
+# This deploys ONLY the FastAPI web service on Render's free plan. The database
+# is external (Neon Postgres free tier) — set DATABASE_URL / ASYNC_DATABASE_URL
+# to your Neon connection strings in the Render dashboard when prompted.
+#
+# Deploy:
+#   1. Push this repo to GitHub.
+#   2. Create a Neon project (https://neon.tech) and copy its connection string.
+#   3. Render → New → Blueprint → pick this repo. Render reads this file and
+#      prompts for the sync:false env vars below (paste the Neon strings, your
+#      Vercel origin, etc). SECRET_KEY is generated for you.
+#
+# NOTE: Celery worker, beat scheduler, and Redis are NOT free on Render
+# (Background Workers and Key Value are paid). They are intentionally omitted so
+# the whole stack fits the free tier. The API still serves the full request
+# pipeline (ingest → match → accrue → review → report) synchronously; only the
+# scheduled radio-recorder / stream-poller automation needs those workers. To
+# enable them later, uncomment the block at the bottom and pick a paid plan.
 
 services:
-  - type: redis
-    name: royalty-redis
-    plan: free
-    ipAllowList: []
-
   - type: web
     name: royalty-api
     runtime: docker
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
     dockerCommand: bash entrypoint.sh
-    plan: starter
+    plan: free
     healthCheckPath: /health
     envVars:
       - key: SECRET_KEY
         generateValue: true
       - key: SEED_ON_START
         value: "true"
+      # --- Neon Postgres (paste both in the Render dashboard) ---
+      # Sync URL  (Alembic / seed):  postgresql+psycopg2://USER:PASS@HOST/DB?sslmode=require
+      # Async URL (FastAPI):         postgresql+asyncpg://USER:PASS@HOST/DB?sslmode=require
+      # Both may be the same Neon string; the app coerces the driver and strips
+      # asyncpg-incompatible SSL params automatically (app/database.py).
       - key: DATABASE_URL
-        fromDatabase:
-          name: royalty-db
-          property: connectionString
+        sync: false
       - key: ASYNC_DATABASE_URL
-        fromDatabase:
-          name: royalty-db
-          property: connectionString
-      - key: REDIS_URL
-        fromService:
-          name: royalty-redis
-          type: redis
-          property: connectionString
-      - key: CELERY_BROKER_URL
-        fromService:
-          name: royalty-redis
-          type: redis
-          property: connectionString
-      - key: CELERY_RESULT_BACKEND
-        fromService:
-          name: royalty-redis
-          type: redis
-          property: connectionString
+        sync: false
+      # --- CORS: your deployed Vercel frontend origin (no trailing slash) ---
+      # e.g. https://music-royalty-tracker.vercel.app
+      - key: CORS_ORIGINS
+        sync: false
 
-  - type: worker
-    name: royalty-worker
-    runtime: docker
-    dockerfilePath: ./backend/Dockerfile
-    dockerContext: ./backend
-    dockerCommand: celery -A app.workers.celery_app worker --loglevel=info
-    plan: starter
-    envVars:
-      - key: DATABASE_URL
-        fromDatabase:
-          name: royalty-db
-          property: connectionString
-      - key: ASYNC_DATABASE_URL
-        fromDatabase:
-          name: royalty-db
-          property: connectionString
-      - key: CELERY_BROKER_URL
-        fromService:
-          name: royalty-redis
-          type: redis
-          property: connectionString
-      - key: CELERY_RESULT_BACKEND
-        fromService:
-          name: royalty-redis
-          type: redis
-          property: connectionString
-      - key: API_BASE_URL
-        fromService:
-          name: royalty-api
-          type: web
-          property: hostport
-
-  - type: worker
-    name: royalty-beat
-    runtime: docker
-    dockerfilePath: ./backend/Dockerfile
-    dockerContext: ./backend
-    dockerCommand: celery -A app.workers.celery_app beat --loglevel=info
-    plan: starter
-    envVars:
-      - key: CELERY_BROKER_URL
-        fromService:
-          name: royalty-redis
-          type: redis
-          property: connectionString
-      - key: CELERY_RESULT_BACKEND
-        fromService:
-          name: royalty-redis
-          type: redis
-          property: connectionString
+# ---------------------------------------------------------------------------
+# OPTIONAL — background automation (PAID). Uncomment to run the recorder /
+# stream-poller workers. Requires a paid Render plan for each worker plus a
+# Redis instance (Render Key Value or an external provider like Upstash).
+# ---------------------------------------------------------------------------
+# services:
+#   - type: keyvalue          # Redis — paid
+#     name: royalty-redis
+#     plan: starter
+#     ipAllowList: []
+#
+#   - type: worker
+#     name: royalty-worker
+#     runtime: docker
+#     dockerfilePath: ./backend/Dockerfile
+#     dockerContext: ./backend
+#     dockerCommand: celery -A app.workers.celery_app worker --loglevel=info
+#     plan: starter
+#     envVars:
+#       - key: DATABASE_URL
+#         sync: false
+#       - key: ASYNC_DATABASE_URL
+#         sync: false
+#       - key: CELERY_BROKER_URL
+#         fromService: { name: royalty-redis, type: keyvalue, property: connectionString }
+#       - key: CELERY_RESULT_BACKEND
+#         fromService: { name: royalty-redis, type: keyvalue, property: connectionString }
+#       - key: API_BASE_URL
+#         fromService: { name: royalty-api, type: web, property: hostport }
+#
+#   - type: worker
+#     name: royalty-beat
+#     runtime: docker
+#     dockerfilePath: ./backend/Dockerfile
+#     dockerContext: ./backend
+#     dockerCommand: celery -A app.workers.celery_app beat --loglevel=info
+#     plan: starter
+#     envVars:
+#       - key: CELERY_BROKER_URL
+#         fromService: { name: royalty-redis, type: keyvalue, property: connectionString }
+#       - key: CELERY_RESULT_BACKEND
+#         fromService: { name: royalty-redis, type: keyvalue, property: connectionString }
